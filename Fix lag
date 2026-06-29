@@ -1,0 +1,241 @@
+--!strict
+-- [[ ROBLOX PREMIUM COMBO SCRIPT - WRITTEN IN LUAU ]]
+-- Features: Aim Lock (Head), ESP Boxes (Body Center), ESP Tracers (From Top), FOV Circle
+-- Note: Graphics and Game Textures remain unchanged (No Fix Lag)
+
+local math_abs: (number) -> number = math.abs
+local math_deg: (number) -> number = math.deg
+local math_atan2: (number, number) -> number = math.atan2
+local Vector2_new = Vector2.new
+local Vector3_new = Vector3.new
+local UDim2_new = UDim2.new
+local CFrame_lookAt = CFrame.lookAt
+local CFrame_new = CFrame.new
+local Color3_fromRGB = Color3.fromRGB
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local Config = {
+    Aimbot = {
+        Enabled = true,
+        Part = "Head", -- Locks onto the HEAD
+        Radius = 130
+    },
+    Visuals = {
+        ShowFov = true,
+        ShowBoxes = true,
+        ShowTracers = true,
+        BoxColor = Color3_fromRGB(255, 255, 255),
+        TracerColor = Color3_fromRGB(255, 255, 255)
+    }
+}
+
+local SharedRaycastParams = RaycastParams.new()
+SharedRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+SharedRaycastParams.IgnoreWater = true
+
+local MobileUi = Instance.new("ScreenGui")
+MobileUi.Name = "SafeMobileRender"
+MobileUi.IgnoreGuiInset = false 
+MobileUi.ResetOnSpawn = false
+MobileUi.DisplayOrder = 999
+MobileUi.Parent = PlayerGui
+
+local FovCircle = Instance.new("Frame")
+if Config.Visuals.ShowFov then
+    FovCircle.Name = "FovCircle"
+    FovCircle.AnchorPoint = Vector2_new(0.5, 0.5)
+    FovCircle.BackgroundTransparency = 1
+    FovCircle.Size = UDim2_new(0, Config.Aimbot.Radius * 2, 0, Config.Aimbot.Radius * 2)
+    
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Color3_fromRGB(255, 255, 255)
+    Stroke.Thickness = 1
+    Stroke.Parent = FovCircle
+    
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(1, 0)
+    Corner.Parent = FovCircle
+    
+    FovCircle.Parent = MobileUi
+end
+
+local function CheckPOV(): boolean
+    local Character = LocalPlayer.Character
+    if Character and Character:FindFirstChild("Head") then
+        return (Camera.CFrame.Position - (Character.Head :: Position).Position).Magnitude < 2
+    end
+    return false
+end
+
+local function IsVisible(targetPart: Instance, character: Model): boolean
+    local Origin = Camera.CFrame.Position
+    local Direction = targetPart.Position - Origin
+    SharedRaycastParams.FilterDescendantsInstances = {LocalPlayer.Character, character}
+    local RaycastResult = workspace:Raycast(Origin, Direction, SharedRaycastParams)
+    return RaycastResult == nil
+end
+
+local function GetTarget(): Instance?
+    local Selected = nil
+    local FrameLimit = Config.Aimbot.Radius
+    local Center = Vector2_new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+
+    local allPlayers = Players:GetPlayers()
+    for i = 1, #allPlayers do
+        local p = allPlayers[i]
+        if p ~= LocalPlayer then
+            local Char = p.Character
+            if Char then
+                local Humanoid = Char:FindFirstChildOfClass("Humanoid")
+                local Part = Char:FindFirstChild(Config.Aimbot.Part)
+                
+                if Part and Humanoid and Humanoid.Health > 0 then
+                    if IsVisible(Part, Char) then
+                        local Pos, Visible = Camera:WorldToScreenPoint(Part.Position)
+                        if Visible then
+                            local Distance = (Vector2_new(Pos.X, Pos.Y) - Center).Magnitude
+                            if Distance < FrameLimit then
+                                FrameLimit = Distance
+                                Selected = Part
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return Selected
+end
+
+local BoxOffsetTop = Vector3_new(0, 3, 0)
+local BoxOffsetBottom = Vector3_new(0, 3.5, 0)
+
+local function CreateVisuals(player: Player)
+    local BoxFrame = Instance.new("Frame")
+    local BoxStroke = Instance.new("UIStroke")
+    local TracerLine = Instance.new("Frame")
+
+    BoxFrame.Name = player.Name .. "_Box"
+    BoxFrame.BackgroundTransparency = 1
+    BoxFrame.AnchorPoint = Vector2_new(0.5, 0.5) -- Centers ESP box onto HumanoidRootPart
+    BoxFrame.Size = UDim2_new(0, 0, 0, 0)
+    BoxFrame.Visible = false
+    BoxFrame.Parent = MobileUi
+
+    BoxStroke.Color = Config.Visuals.BoxColor
+    BoxStroke.Thickness = 1.5
+    BoxStroke.Parent = BoxFrame
+
+    TracerLine.Name = player.Name .. "_Tracer"
+    TracerLine.BackgroundColor3 = Config.Visuals.TracerColor
+    TracerLine.BorderSizePixel = 0
+    TracerLine.AnchorPoint = Vector2_new(0, 0.5) 
+    TracerLine.Visible = false
+    TracerLine.Parent = MobileUi
+
+    local Connection
+    Connection = RunService.RenderStepped:Connect(function()
+        local Parent = player.Parent
+        local Char = player.Character
+        
+        if not Parent or not Char then
+            BoxFrame.Visible = false
+            TracerLine.Visible = false
+            if not Parent then
+                BoxFrame:Destroy()
+                TracerLine:Destroy()
+                Connection:Disconnect()
+            end
+            return
+        end
+
+        local HRP = Char:FindFirstChild("HumanoidRootPart")
+        local Humanoid = Char:FindFirstChildOfClass("Humanoid")
+        
+        if not HRP or not Humanoid or Humanoid.Health <= 0 then
+            BoxFrame.Visible = false
+            TracerLine.Visible = false
+            return
+        end
+
+        local RootPos, OnScreen = Camera:WorldToScreenPoint(HRP.Position)
+
+        if OnScreen then
+            local TopPos = Camera:WorldToScreenPoint(HRP.Position + BoxOffsetTop)
+            local BottomPos = Camera:WorldToScreenPoint(HRP.Position - BoxOffsetBottom)
+            local BoxHeight = math_abs(TopPos.Y - BottomPos.Y)
+            local BoxWidth = BoxHeight * 0.65
+
+            if Config.Visuals.ShowBoxes then
+                BoxFrame.Size = UDim2_new(0, BoxWidth, 0, BoxHeight)
+                BoxFrame.Position = UDim2_new(0, RootPos.X, 0, RootPos.Y)
+                BoxFrame.Visible = true
+            else
+                BoxFrame.Visible = false
+            end
+
+            if Config.Visuals.ShowTracers then
+                local StartX = Camera.ViewportSize.X * 0.5
+                local EndX = RootPos.X
+                local EndY = RootPos.Y 
+
+                local VectorX = EndX - StartX
+                local Dist = (VectorX * VectorX + EndY * EndY) ^ 0.5
+                local Angle = math_deg(math_atan2(EndY, VectorX))
+
+                TracerLine.Size = UDim2_new(0, Dist, 0, 1.2)
+                TracerLine.Position = UDim2_new(0, StartX, 0, 0) -- Top-center origin point
+                TracerLine.Rotation = Angle
+                TracerLine.Visible = true
+            else
+                TracerLine.Visible = false
+            end
+        else
+            BoxFrame.Visible = false
+            TracerLine.Visible = false
+        end
+    end)
+end
+
+local currentPlayers = Players:GetPlayers()
+for i = 1, #currentPlayers do
+    local p = currentPlayers[i]
+    if p ~= LocalPlayer then 
+        CreateVisuals(p) 
+    end
+end
+
+Players.PlayerAdded:Connect(function(p)
+    if p ~= LocalPlayer then 
+        CreateVisuals(p) 
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local CenterX = Camera.ViewportSize.X * 0.5
+    local CenterY = Camera.ViewportSize.Y * 0.5
+    
+    if Config.Visuals.ShowFov then
+        FovCircle.Position = UDim2_new(0, CenterX, 0, CenterY)
+    end
+
+    if not Config.Aimbot.Enabled then return end
+    
+    local Target = GetTarget()
+    if Target then
+        local TargetPos = Target.Position
+        local CamPos = Camera.CFrame.Position
+        local CalculatedRotation = CFrame_lookAt(CamPos, TargetPos)
+        
+        if CheckPOV() then
+            Camera.CFrame = CalculatedRotation
+        else
+            Camera.CFrame = CFrame_new(CamPos) * CalculatedRotation.Rotation
+        end
+    end
+end)
